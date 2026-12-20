@@ -37,6 +37,13 @@
 #
 # Thorsten Becker, thwbecker@post.harvard.edu, 11/2025
 #
+# 12/2026: lines 2-5 are now read by fixed column position as in the
+# ndk format description, not by whitespace-separated fields. Some
+# records have adjacent fields without a blank between them, e.g.
+#   CENTROID:      1.060.0  10.47 0.03  127.42 ...   (B112096E)
+# for which $4, $6, $8 returned wrong centroid values.
+# Also fixed: tmin month test, event name width, normal-fault selection.
+#
 BEGIN{
   ls=1;
   lc=0;
@@ -134,7 +141,8 @@ BEGIN{
 #        following a standard scaling relationship (see note (2) below),
 #        and is not derived from the analysis.
 
-      eventid=substr($0,1,17);
+      eventid=substr($0,1,16);
+      sub(/[ \t]+$/,"",eventid);	# remove trailing blanks
 #      print(eventid)
     }else if(lc == ls+2){
       #
@@ -161,10 +169,15 @@ BEGIN{
 #  1             2   3    4     5     6      7     8     9   10 
 #CENTROID:     13.8 0.2 -29.25 0.02 -176.96 0.01  47.8  0.6 FREE O-00000000000000
 
-      latc = $4;
-      lonc = $6;
+      # fixed columns (1-based start, width):
+      # centroid time 10,9  time error 19,4  lat 23,7  lat error 30,5
+      # lon 35,8  lon error 43,5  depth 48,6  depth error 54,5  type 59,5
+      latc = substr($0,23,7)+0;
+      lonc = substr($0,35,8)+0;
       if(lonc < 0)lonc += 360;
-      depc=$8;
+      depc = substr($0,48,6)+0;
+      dep_type = substr($0,59,5);
+      gsub(/ /,"",dep_type);
  
 #     print(latc,lonc,depc);
 
@@ -182,10 +195,11 @@ BEGIN{
 #	  element is followed by its estimated standard error. See note (4)
 #	  below for cases in which some elements are constrained in the inversion.
     
-      exponent=$1;
+      # fixed columns: exponent 1,2 then 6 x (value 7 chars, error 6 chars)
+      exponent=substr($0,1,2)+0;
       for(i=1;i<=6;i++){
-	m[i]=  $(2+(i-1)*2)	# don't multiply with 10**exponent here
-	msd[i]=$(3+(i-1)*2);
+	m[i]=  substr($0,3+(i-1)*13,7)+0;	# don't multiply with 10**exponent here
+	msd[i]=substr($0,10+(i-1)*13,6)+0;
       }
 #      print(exponent,m[1],m[2],m[3],m[4],m[5],m[6]);
       
@@ -207,17 +221,19 @@ BEGIN{
 # 1       2    3  4      5    6  7    8     9   10     11   12 13   14  15 16   17
 #
 # V10   8.940 75 283   1.260  2  19 -10.190 15 110   9.560 202 30   93  18 60   88
-      for(i=1;i <= 3;i++){# eigenvectors
-	e_val[i]=   $(2+(i-1)*3); # don't multiply with 10**exponent
-	e_plunge[i]=$(3+(i-1)*3);
-	e_strike[i]=$(4+(i-1)*3);
+      # fixed columns: version 1,3; 3 x (eigenvalue 8, plunge 3, azimuth 4);
+      # scalar moment 49,8; 2 x (strike 4, dip 3, rake 5)
+      for(i=1;i <= 3;i++){# eigenvectors, T, N, P
+	e_val[i]=   substr($0,4 +(i-1)*15,8)+0; # don't multiply with 10**exponent
+	e_plunge[i]=substr($0,12+(i-1)*15,3)+0;
+	e_strike[i]=substr($0,15+(i-1)*15,4)+0;
       }
       # best double couple
-      scalar_moment=$11;# in units of 10**24
+      scalar_moment=substr($0,49,8)+0;# in units of 10**exponent
       for(i=1;i <= 2;i++){
-	strike[i]=$(12+(i-1)*3);# first and second nodal planes
-	dip[i]=$(13+(i-1)*3);
-	rake[i]=$(14+(i-1)*3);
+	strike[i]=substr($0,57+(i-1)*12,4)+0;# first and second nodal planes
+	dip[i]=   substr($0,61+(i-1)*12,3)+0;
+	rake[i]=  substr($0,64+(i-1)*12,5)+0;
       }
 #      print(e_val[1],e_plunge[1],e_strike[1],e_val[2],e_plunge[2],e_strike[2],e_val[3],e_plunge[3],e_strike[3]);
 #      print(scalar_moment,strike[1],dip[1],rake[1],strike[2],dip[2],rake[2]);
@@ -238,8 +254,10 @@ BEGIN{
 	}else if(select == 2){# strike slip, counts also those with 
 	  if(e_plunge[2] >= 45) # both >= 45
 	    use=1;
-	}else if(select == 3){# normal
-	  if((e_plunge[1]<45)&&(e_plunge[2]<45))
+	}else if(select == 3){# normal: P axis plunge >= 45
+	  # (previously T and N plunge < 45, which also selected
+	  # oblique events where no axis plunges >= 45)
+	  if(e_plunge[3] >= 45)
 	    use=1;
 	}else if(select==4){
 	  if(event==""){
@@ -260,9 +278,9 @@ BEGIN{
       # check on times
       #
 
-      if(year < tmin_year)
+      if((year+0) < (tmin_year+0))
 	  use = 0;
-      else if(month<tmin_month)
+      else if(((year+0) == (tmin_year+0)) && ((month+0) < (tmin_month+0)))
 	  use = 0;
       #print(month,year,tmin_month,tmin_year,use);
       if(use){
